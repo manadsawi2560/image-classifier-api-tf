@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Image Classifier – Demo</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; margin: 2rem; }
+    .card { max-width: 720px; margin: auto; padding: 1.5rem; border: 1px solid #e5e7eb; border-radius: 16px; }
+    .row { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; }
+    .preview { width: 260px; aspect-ratio: 1/1; object-fit: cover; border: 1px solid #e5e7eb; border-radius: 12px; }
+    .btn { padding: .6rem 1rem; border-radius: 999px; border: 1px solid #111827; background: #111827; color: #fff; cursor: pointer; }
+    .btn:disabled { opacity: .6; cursor: not-allowed; }
+    table { width: 100%; border-collapse: collapse; margin-top: 1rem; }
+    th, td { padding: .6rem; border-bottom: 1px solid #e5e7eb; text-align: left; }
+    .muted { color: #6b7280; font-size: .9rem; }
+    .error { color: #b91c1c; }
+    .pill { padding: .2rem .6rem; border: 1px solid #e5e7eb; border-radius: 999px; font-size: .8rem; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Image Classification Demo (TF)</h1>
+    <p class="muted">API: <code>POST http://localhost:8000/predict</code> (multipart/form-data key: <code>file</code>)</p>
+
+    <div class="row" style="margin-top:1rem;">
+      <div>
+        <input id="file" type="file" accept="image/*" />
+        <div style="margin-top:.5rem;">
+          <label>Top-k: <input id="topk" type="number" value="5" min="1" max="10" style="width:4rem;" /></label>
+          <span class="pill">หรือ <label><input id="useBase64" type="checkbox" /> ส่งแบบ Base64</label></span>
+        </div>
+        <div style="margin-top: .75rem;">
+          <button id="btn" class="btn">Predict</button>
+        </div>
+        <p id="status" class="muted" style="margin-top:.5rem;"></p>
+        <p id="error" class="error"></p>
+      </div>
+      <img id="preview" class="preview" alt="preview" />
+    </div>
+
+    <div id="result"></div>
+  </div>
+
+  <script>
+    const fileInput = document.getElementById('file');
+    const btn = document.getElementById('btn');
+    const preview = document.getElementById('preview');
+    const result = document.getElementById('result');
+    const statusEl = document.getElementById('status');
+    const errorEl = document.getElementById('error');
+    const useBase64 = document.getElementById('useBase64');
+    const topkEl = document.getElementById('topk');
+
+    fileInput.addEventListener('change', () => {
+      errorEl.textContent = '';
+      result.innerHTML = '';
+      const f = fileInput.files[0];
+      if (!f) { preview.src = ''; return; }
+      const url = URL.createObjectURL(f);
+      preview.src = url;
+    });
+
+    async function toBase64(file) {
+      const reader = new FileReader();
+      return new Promise((resolve, reject) => {
+        reader.onload = () => resolve(reader.result.split(',')[1]);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function renderTable(items){
+      const rows = items.map((it, i) => `
+        <tr>
+          <td>${i+1}</td>
+          <td><code>${it.label}</code></td>
+          <td>${(it.score*100).toFixed(2)}%</td>
+          <td class="muted"><code>${it.imagenet_id ?? ''}</code></td>
+        </tr>
+      `).join('');
+      return `
+        <table>
+          <thead><tr><th>#</th><th>Label</th><th>Score</th><th>ImageNet ID</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      `;
+    }
+
+    btn.addEventListener('click', async () => {
+      errorEl.textContent = '';
+      result.innerHTML = '';
+      const f = fileInput.files[0];
+      if (!f) { errorEl.textContent = 'กรุณาเลือกไฟล์ภาพก่อน'; return; }
+
+      btn.disabled = true;
+      statusEl.textContent = 'กำลังส่งคำขอ…';
+
+      const topk = Math.max(1, Math.min(10, parseInt(topkEl.value || '5', 10)));
+
+      try {
+        let res;
+        if (useBase64.checked) {
+          const b64 = await toBase64(f);
+          res = await fetch(`http://localhost:8000/predict?topk=${topk}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ image_base64: b64 })
+          });
+        } else {
+          const fd = new FormData();
+          fd.append('file', f);
+          res = await fetch(`http://localhost:8000/predict?topk=${topk}`, {
+            method: 'POST',
+            body: fd
+          });
+        }
+
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || res.statusText);
+        statusEl.textContent = 'สำเร็จ';
+        result.innerHTML = renderTable(data.topk || []);
+      } catch (err) {
+        console.error(err);
+        statusEl.textContent = '';
+        errorEl.textContent = err.message || 'เกิดข้อผิดพลาด';
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
